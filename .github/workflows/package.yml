@@ -1,11 +1,9 @@
 name: Package GCC 15 (macOS)
 
 # This branch (fix/gcc15) holds WCH's GCC 15 from MounRiver Studio 3.0.0 for
-# macOS as shipped. WCH's riscv32-wch-elf/bin/ld.bfd loads libzstd from
-# Homebrew, and the bundled libzstd copies name that Homebrew path as their
-# install name. This job points them at the copy next to them, re-signs the
-# changed files, tests the toolchain from a copy without Homebrew's zstd, and
-# pushes the result (without this workflow) to the gcc15 branch.
+# macOS as shipped. Use WCH's relocatable linker for ld.bfd, test the
+# toolchain without Homebrew's zstd, and push the result (without this
+# workflow) to the gcc15 branch.
 
 on:
   push:
@@ -25,25 +23,36 @@ jobs:
       - name: Make sure no Homebrew zstd can hide a mistake
         run: brew uninstall --ignore-dependencies zstd || true
 
-      - name: Point ld.bfd and libzstd at the copy next to them
+      - name: Use WCH's signed linker that loads the bundled libzstd
+        working-directory: riscv32-wch-elf/bin
         run: |
           set -euo pipefail
-          for lib in bin/libzstd.1.dylib riscv32-wch-elf/bin/libzstd.1.dylib; do
-            install_name_tool -id "@loader_path/libzstd.1.dylib" "$lib"
-            codesign --force --sign - "$lib"
-          done
-          f=riscv32-wch-elf/bin/ld.bfd
-          install_name_tool -change /opt/homebrew/opt/zstd/lib/libzstd.1.dylib "@loader_path/libzstd.1.dylib" "$f"
-          codesign --force --sign - "$f"
+          # Same linker build, but only ld.bfd has a Homebrew load path.
+          # Recheck this assumption if WCH ships different builds.
+          ld_uuid=$(dwarfdump --uuid ld | awk '/^UUID:/ {print $2}')
+          bfd_uuid=$(dwarfdump --uuid ld.bfd | awk '/^UUID:/ {print $2}')
+          if [[ -z "$ld_uuid" || "$ld_uuid" != "$bfd_uuid" ]]; then
+            echo "ld and ld.bfd must have the same Mach-O UUID" >&2
+            exit 1
+          fi
+          cp ld ld.bfd
 
-      - name: No references outside the package or the system
+      - name: Check signatures and runtime dependencies
         run: |
           set -euo pipefail
+          # Ad hoc signing passes codesign --verify but breaks library
+          # validation in WCH's hardened tools. Keep both libraries intact.
+          git diff --exit-code HEAD -- bin/libzstd.1.dylib riscv32-wch-elf/bin/libzstd.1.dylib
           bad=0
           while IFS= read -r -d '' f; do
             if file -b "$f" | grep -q "Mach-O"; then
               codesign --verify "$f" || { echo "bad signature: $f"; bad=1; }
-              if otool -L "$f" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/|@loader_path/)'; then
+              # libzstd's own LC_ID_DYLIB names Homebrew. Only check loads.
+              deps=$(otool -l "$f" | awk '
+                $1 == "cmd" { load = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") }
+                load && $1 == "name" { print $2 }
+              ')
+              if grep -vE '^($|/usr/lib/|/System/|@loader_path/)' <<< "$deps"; then
                 echo "^ in $f"; bad=1
               fi
             fi
@@ -58,6 +67,8 @@ jobs:
           cd "$RUNNER_TEMP"
           T="$dest/bin/riscv32-wch-elf-"
           ${T}gcc --version
+          ${T}as --version
+          "$dest/riscv32-wch-elf/bin/as" --version
           ${T}gdb --version | head -1
           "$dest/riscv32-wch-elf/bin/ld.bfd" --version | head -1
           cat > t.c <<'EOF'
@@ -78,7 +89,8 @@ jobs:
             ${T}gcc -march=$1 $2 -Os -fuse-ld=bfd --specs=nano.specs --specs=nosys.specs t.c -o tbfd.elf
             ${T}size t.elf tpp.elf tbfd.elf
           done
-          ${T}objdump -M xw -d t.elf | head -5
+          # Read all output so pipefail catches real errors without a SIGPIPE.
+          ${T}objdump -M xw -d t.elf | sed -n '1,5p'
 
       - name: Push the package to the gcc15 branch
         if: github.ref == 'refs/heads/fix/gcc15'
@@ -91,5 +103,5 @@ jobs:
           rm -rf .github
           git add -A
           git commit -q -m "WCH GCC 15.2.0 for RISC-V (macOS Apple Silicon)" \
-            -m "Built by .github/workflows/package.yml from fix/gcc15 at ${GITHUB_SHA}: WCH's GCC 15 from MounRiver Studio 3.0.0 for macOS, with ld.bfd and libzstd pointed at the bundled libzstd and re-signed. See README.md."
+            -m "Built by .github/workflows/package.yml from fix/gcc15 at ${GITHUB_SHA} using WCH's signed ld for ld.bfd. See README.md."
           git push --force origin gcc15

@@ -25,13 +25,15 @@ MounRiver Studio 3.0.0 (MounRiver_Studio_MacOS_ARM64_V300.tar.gz),
 compiler ident `GCC: (g5115c7e44-dirty) 15.2.0`. WCH builds it with the xPack
 build scripts.
 
-Changes: `share/info`, `share/man` and `share/doc` are removed. WCH's
-`riscv32-wch-elf/bin/ld.bfd` loads `libzstd` from Homebrew
-(`/opt/homebrew/opt/zstd/lib`), and the bundled `libzstd.1.dylib` copies give
-that path as their install name; both now point at the copy next to them
-(`@loader_path`), and the changed files are re-signed ad hoc. Everything else,
-including the target libraries (newlib, libgcc, libstdc++), is WCH's files,
-unmodified. Requires macOS 14 or newer, like WCH's build.
+The package omits `share/info`, `share/man` and `share/doc`. WCH ships the
+same linker build as `ld` and `ld.bfd` in `riscv32-wch-elf/bin`. Only
+`ld.bfd` loads `libzstd` from Homebrew, so the package uses WCH's signed
+`ld` for both names. It loads `@loader_path/libzstd.1.dylib`.
+
+Both bundled copies of `libzstd.1.dylib` retain their original install name
+and WCH signature. This lets macOS validate them against WCH's signed tools.
+The target libraries (newlib, libgcc, libstdc++) are unchanged.
+Requires macOS 14 or newer, like WCH's build.
 
 The `fix/gcc15` branch has WCH's files as shipped and the workflow
 (`.github/workflows/package.yml`) that makes these changes, tests the result
