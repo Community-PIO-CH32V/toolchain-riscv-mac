@@ -1,0 +1,23 @@
+{
+  "name": "toolchain-riscv",
+  "version": "1.150200.261027",
+  "description": "WCH GNU toolchain for RISC-V (GCC 15.2.0), including GCC and newlib",
+  "keywords": [
+    "build tools",
+    "compiler",
+    "assembler",
+    "linker",
+    "preprocessor",
+    "risc-v",
+    "wch",
+    "ch32"
+  ],
+  "license": "GPL-2.0-or-later",
+  "system": [
+    "darwin_arm64"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Community-PIO-CH32V/toolchain-riscv-mac"
+  }
+}
